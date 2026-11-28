@@ -3,7 +3,7 @@
     "alternativa": "openai/gpt-6-luna | prompt v2",
     "modelo": "openai/gpt-6-luna",
     "prompt": "v2",
-    "run_id": "b0007b0642714a3b9f0fd975e2e585ad",
+    "run_id": "e7fd94cabe564ad6acb913869aa2986b",
     "casos": 110,
     "acc_estado": 1.0,
     "acc_skus_cantidades": 1.0,
@@ -19,14 +19,14 @@
     "acc_caso_propios": 1.0,
     "errores": 0,
     "rpm_limite": 18.0,
-    "latencia_p50_s": 1.482,
-    "latencia_p95_s": 1.938,
-    "latencia_media_s": 1.5,
+    "latencia_p50_s": 1.356,
+    "latencia_p95_s": 1.955,
+    "latencia_media_s": 1.407,
     "tokens_entrada_medio": 2901.8,
-    "tokens_salida_medio": 124.7,
+    "tokens_salida_medio": 124.3,
     "costo_por_pedido_usd": 0.000108,
     "costo_1000_pedidos_usd": 0.108,
-    "duracion_total_s": 370.9
+    "duracion_total_s": 371.6
   },
   {
     "alternativa": "anthropic/claude-haiku-5.5 | prompt v2",

@@ -86,6 +86,8 @@ def crear_app(estado: Estado | None = None) -> FastAPI:
         errores = []
         for e in exc.errors():
             campo = ".".join(str(x) for x in e.get("loc", []) if x != "body") or "cuerpo"
+            if e.get("type") == "json_invalid":
+                campo = "cuerpo"
             msg = _MENSAJES_422.get(e.get("type", ""), None) or str(e.get("msg", "valor inválido")).removeprefix("Value error, ")
             errores.append(f"{campo}: {msg}")
         return JSONResponse(status_code=422, content={

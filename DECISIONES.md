@@ -90,10 +90,13 @@ calificaciones (`evidencia/comparacion.md`; cada fila es un run del experimento
 
 | Alternativa | Casos correctos | Publicados | Propios | Lat. p50 | Lat. p95 | USD / 1000 pedidos |
 |---|---|---|---|---|---|---|
-| **openai/gpt-6-luna · prompt v2** | **100 %** | 100 % | 100 % | **1.48 s** | 1.94 s | **0.11** |
+| **openai/gpt-6-luna · prompt v2** | **100 %** | 100 % | 100 % | **1.36 s** | 1.96 s | **0.11** |
 | anthropic/claude-haiku-5.5 · prompt v2 | 99.1 % | 98.8 % | 100 % | 1.51 s | 2.02 s | 0.63 |
 | deepseek/deepseek-v4.1-flash · prompt v2 | 99.1 % | 100 % | 96.2 % | 1.79 s | 3.45 s | 0.38 |
 | openai/gpt-6-luna · prompt v1 | 89.1 % | 88.1 % | 92.3 % | 1.41 s | 1.85 s | 0.09 |
+
+La alternativa entregada se evaluó dos veces con el mismo resultado (110/110; p50 1.48 s y
+1.36 s); la tabla muestra la corrida hecha contra el MLflow del producto en Docker.
 
 Se descartó antes `google/gemini-3.8-flash`: en la prueba inicial fue ~3 veces más lento
 (4.8 s) y ~10 veces más caro por pedido, con la misma extracción.
@@ -135,12 +138,18 @@ Hallazgos durante la evaluación que cambiaron el código:
 - `mlflow.langchain.autolog()` traza la llamada al modelo (tokens, prompt, salida) y spans
   propios: `interpretar_pedido` → `extraer_con_llm`, `aplicar_politicas`, `redactar_mensaje`,
   con modelo, estado, tokens y costo como atributos y etiquetas.
-- MLflow sin reintentos HTTP, timeout de 3 s y exportación asíncrona de trazas: una caída
-  nunca bloquea una solicitud.
-- Un hilo revisa `MLflow /health` cada 5 s: desactiva el trazado si cae y lo reactiva (y
-  configura el experimento si no existía al arrancar) cuando vuelve. `GET /health` hace su
-  propia verificación con timeout de 1,5 s y responde `degradado` con el motivo.
-- La API no tiene `depends_on` hacia MLflow en Compose.
+- MLflow sin reintentos HTTP, timeout de 3 s y exportación asíncrona de trazas (cola de 500,
+  reintento de exportación de 10 s): una caída nunca bloquea una solicitud.
+- Un hilo revisa `MLflow /health` cada 5 s y configura el experimento y `autolog` la primera
+  vez que MLflow responde, aunque al arrancar la API no estuviera. Después **no se apaga el
+  trazado**: la primera versión alternaba `mlflow.tracing.disable()/enable()` según la
+  salud, y tras una caída la API dejaba de exportar trazas aunque MLflow volviera. Ahora las
+  trazas de solicitudes atendidas durante la caída se pierden (la exportación falla en
+  segundo plano y queda un aviso en el log) y las siguientes llegan solas.
+- `GET /health` hace su propia verificación con timeout de 1,5 s y responde `degradado` con
+  el motivo. La API no tiene `depends_on` hacia MLflow en Compose.
+- Verificado con `scripts/prueba_mlflow_caido.sh`: con MLflow detenido, `/health` responde
+  `degradado` en ~2 ms y los pedidos se atienden en 1,4–1,9 s, igual que con MLflow arriba.
 
 ## 9. Evaluación
 

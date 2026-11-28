@@ -80,6 +80,7 @@ def test_json_mal_formado_422(datos, anexo):
     r = cliente_http(datos, anexo).post("/v1/pedidos/interpretar", content=b"{no es json",
                                         headers={"content-type": "application/json"})
     assert r.status_code == 422
+    assert r.json()["mensaje"].endswith("cuerpo: el cuerpo no es un JSON válido")
 
 
 def test_invalida_no_llama_al_modelo(datos, anexo):

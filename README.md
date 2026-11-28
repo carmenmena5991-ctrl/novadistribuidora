@@ -44,8 +44,16 @@ Requisitos: Docker con Docker Compose v2.
    - MLflow (trazas y evaluaciones): http://localhost:5000
 
 La API no depende de MLflow: si MLflow se detiene, los pedidos se siguen interpretando,
-`GET /health` responde `"estado": "degradado"` con el motivo, y el trazado se reactiva solo
-cuando MLflow vuelve.
+`GET /health` responde `"estado": "degradado"` con el motivo, y las trazas vuelven a llegar
+solas cuando MLflow vuelve. Para comprobarlo: `./scripts/prueba_mlflow_caido.sh`.
+
+Si los puertos 8000 o 5000 están ocupados (por ejemplo, por otro proyecto en Docker), hay
+que liberarlos antes de `docker compose up`.
+
+**Modelo y respaldo.** `NOVA_MODELO` (por defecto `openai/gpt-6-luna`) interpreta los
+mensajes. Si falla, o si alcanza su límite de ritmo, se usa `NOVA_MODELO_RESPALDO`
+(`anthropic/claude-haiku-5.5`). Las cuentas nuevas de OpenRouter admiten 20 solicitudes
+por minuto por modelo.
 
 ## Uso
 
@@ -85,6 +93,8 @@ docker compose run --rm api python evaluacion/evaluar.py --alternativas \
     openai/gpt-6-luna:v2 anthropic/claude-haiku-5.5:v2 deepseek/deepseek-v4.1-flash:v2 openai/gpt-6-luna:v1
 ```
 
+- Cada alternativa tarda ~6 min: la evaluación limita el ritmo a 18 solicitudes por minuto
+  (`--rpm`; con saldo cargado en OpenRouter se puede subir).
 - Casos: los 84 publicados (`insumos/ejemplos/mensajes_dev.jsonl`) y 26 propios
   (`evaluacion/casos_propios.jsonl`, mismo formato). `--solo publicados|propios` filtra.
 - Cada alternativa es un run del experimento `novadistribuidora-evaluacion` en MLflow, con una
@@ -108,6 +118,7 @@ src/novadistribuidora/
 tests/               pruebas sin modelo
 evaluacion/          evaluar.py, calificadores.py, casos_propios.jsonl y su generador
 evidencia/           comparación y capturas de MLflow
+scripts/             prueba de operación con MLflow caído
 docker/api/          Dockerfile y requirements con versiones fijas
 DECISIONES.md        decisiones, alternativas y justificación
 CLAUDE.md            contexto para agentes de programación
