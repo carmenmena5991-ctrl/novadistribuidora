@@ -57,3 +57,19 @@ def test_si_todos_fallan_error_claro(datos):
 def test_catalogo_del_prompt_no_incluye_precios(datos):
     t = tabla_catalogo(datos)
     assert "120" not in t and "precio" not in t.lower()
+
+
+class Colgada:
+    def invoke(self, entrada):
+        import time
+        time.sleep(3)
+
+
+def test_llamada_colgada_se_corta_y_usa_respaldo(datos):
+    import time
+    ex = extractor(datos, Colgada(), Cadena(OK), reintentos=0)
+    ex.limite_duro_s = 0.3
+    t = time.perf_counter()
+    e, uso = ex.extraer(["hola"])
+    assert uso.modelo == "respaldo"
+    assert time.perf_counter() - t < 2

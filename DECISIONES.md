@@ -90,43 +90,56 @@ calificaciones (`evidencia/comparacion.md`; cada fila es un run del experimento
 
 | Alternativa | Casos correctos | Publicados | Propios | Lat. p50 | Lat. p95 | USD / 1000 pedidos |
 |---|---|---|---|---|---|---|
-| **openai/gpt-6-luna · prompt v2** | **100 %** | 100 % | 100 % | **1.36 s** | 1.96 s | **0.11** |
-| anthropic/claude-haiku-5.5 · prompt v2 | 99.1 % | 98.8 % | 100 % | 1.51 s | 2.02 s | 0.63 |
-| deepseek/deepseek-v4.1-flash · prompt v2 | 99.1 % | 100 % | 96.2 % | 1.79 s | 3.45 s | 0.38 |
-| openai/gpt-6-luna · prompt v1 | 89.1 % | 88.1 % | 92.3 % | 1.41 s | 1.85 s | 0.09 |
+| **openai/gpt-6-luna · prompt v2** | **100 %** | 100 % | 100 % | 1.36 s | 1.96 s | **0.11** |
+| deepseek/deepseek-v4.1-flash · prompt v2 | 100 % | 100 % | 100 % | 1.83 s | 3.86 s | 0.31 |
+| anthropic/claude-haiku-5.5 · prompt v2 | 99.1 % | 98.8 % | 100 % | 1.32 s | 1.81 s | 0.63 |
+| openai/gpt-6-luna · prompt v1 | 89.1 % | 90.5 % | 84.6 % | 1.43 s | 1.91 s | 0.09 |
 
-La alternativa entregada se evaluó dos veces con el mismo resultado (110/110; p50 1.48 s y
-1.36 s); la tabla muestra la corrida hecha contra el MLflow del producto en Docker.
+Las cuatro corridas se hicieron desde el contenedor de la API contra el MLflow del producto,
+con el comando del README. La alternativa entregada ya se había evaluado antes con el mismo
+resultado (110/110, p50 1.48 s): la latencia varía ~0.1 s entre corridas.
 
 Se descartó antes `google/gemini-3.8-flash`: en la prueba inicial fue ~3 veces más lento
 (4.8 s) y ~10 veces más caro por pedido, con la misma extracción.
 
-**Decisión: `openai/gpt-6-luna` con prompt v2** (`NOVA_MODELO`). Es el único sin errores, el
-más barato de los v2 y el de menor latencia. Haiku consume casi el doble de tokens de
-entrada (su tokenizador cuenta más el mismo prompt) y cuesta ~6 veces más; DeepSeek genera
-más tokens de salida y tiene la peor cola de latencia (p95 3.45 s).
+**Decisión: `openai/gpt-6-luna` con prompt v2** (`NOVA_MODELO`).
+- **Calidad:** empata con DeepSeek en 110/110; Haiku falla un caso.
+- **Costo:** es el más barato de los v2: ~3 veces menos que DeepSeek y ~6 veces menos que
+  Haiku. Haiku consume casi el doble de tokens de entrada por el mismo prompt (su
+  tokenizador cuenta más) y DeepSeek genera ~2.6 veces más tokens de salida.
+- **Latencia:** prácticamente empatada con Haiku (las diferencias de 0.04–0.15 s están
+  dentro de la variación entre corridas) y claramente mejor que DeepSeek, cuya cola es el
+  doble (p95 3.86 s). Además, DeepSeek dejó una vez una conexión abierta sin responder
+  durante 28 minutos (ver hallazgos).
 
 Errores observados:
-- Haiku, D034: leyó "6 papitas doradas 40 g" como 6 bolsitas sueltas (la presentación "40 g"
-  la llevó a pensar en unidades), y como 6 no es múltiplo del display de 12 lo mandó a
-  revisión por `cantidad_no_convertible`. La política dice que sin unidad explícita es la
-  unidad de venta.
-- DeepSeek, P003: no fue error de interpretación, sino falta de saldo de la cuenta de prueba
-  de OpenRouter durante la corrida (se cuenta como fallo igual).
+- Haiku, D034 (en las dos corridas): leyó "6 papitas doradas 40 g" como 6 bolsitas sueltas
+  (la presentación "40 g" la llevó a pensar en unidades), y como 6 no es múltiplo del
+  display de 12 lo mandó a revisión por `cantidad_no_convertible`. La política dice que sin
+  unidad explícita es la unidad de venta.
 - Prompt v1 (sin alias, reglas ni ejemplos): 12 fallos, sobre todo pendientes de más o de
-  menos en "lo de siempre", varios mensajes y unidades ("una docena", correcciones). **El
-  prompt v2 aporta 11 puntos** por ~1 600 tokens más de entrada (USD 0.014 por 1000 pedidos).
+  menos en "lo de siempre" (D025, D031, D033, D044), pedidos en varios mensajes (D047,
+  D058, D080), ambigüedad de "pasta" (D008), "una docena" de un producto de 24 (P005) y
+  consultas o reclamos leídos como pedido (P010, P011). **El prompt v2 aporta 11 puntos**
+  por ~1 600 tokens más de entrada (USD 0.015 por 1000 pedidos).
 
 **Respaldo: `anthropic/claude-haiku-5.5`** (`NOVA_MODELO_RESPALDO`). Si el principal falla
-tras sus reintentos, devuelve una salida inválida o choca con un límite de ritmo o saldo, el
-pedido se interpreta con el respaldo: segundo mejor en calidad y de otro proveedor, así que
-no comparte caídas ni límites. Las cuentas nuevas de OpenRouter admiten 20 solicitudes por
-minuto **por modelo**; con el respaldo la API sostiene el doble antes de responder 503.
+tras sus reintentos, no responde dentro del límite, devuelve una salida inválida o choca con
+un límite de ritmo o de saldo, el pedido se interpreta con el respaldo. Se eligió Haiku y no
+DeepSeek (que acertó un caso más) porque es de otro proveedor, así que no comparte caídas ni
+límites, y porque es el más rápido y estable en la cola (p95 1.81 s): un respaldo se usa
+justamente cuando algo va mal y no debe sumar latencia. Las cuentas nuevas de OpenRouter
+admiten 20 solicitudes por minuto **por modelo**, aun con saldo cargado (se comprobó durante
+la evaluación); con el respaldo la API sostiene el doble antes de responder 503.
 
 Hallazgos durante la evaluación que cambiaron el código:
 - `langchain-openrouter` 0.3 pasa `request_timeout` al SDK como milisegundos y, con
   `max_retries=0`, el SDK aplica su política por defecto (hasta 1 h de reintentos). Se usa
   `request_timeout` en ms y `max_retries=1`, con reintentos propios acotados.
+- Una llamada a DeepSeek quedó colgada 28 minutos sin que el timeout del SDK la cortara.
+  Ahora cada llamada tiene un límite duro (`NOVA_LLM_TIMEOUT_S` + 5 s) aplicado desde fuera
+  del SDK; al vencerse, la solicitud pasa al reintento o al respaldo en vez de quedar
+  bloqueada (`tests/test_extraccion.py`).
 - Un modelo devolvió `unidad: "quintal"` en vez de la categoría: ahora se normaliza antes de
   validar (no se descarta la extracción completa por eso).
 - Un reclamo ("me llegaron 2 fardos rotos, cámbienmelos") a veces se leía como pedido: se

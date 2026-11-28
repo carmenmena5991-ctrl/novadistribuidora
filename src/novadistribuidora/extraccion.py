@@ -6,8 +6,11 @@ acciones. No recibe precios ni condiciones de crédito, así que no puede altera
 
 from __future__ import annotations
 
+import contextvars
 import os
 import time
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as TiempoAgotado
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -146,6 +149,9 @@ class ExtractorLLM:
         self.modelo = modelo
         self.prompt_version = prompt_version
         self.reintentos = max(0, reintentos)
+        # Límite duro por llamada: el timeout del SDK no corta una conexión que el proveedor
+        # deja abierta sin responder (observado con un proveedor durante la evaluación).
+        self.limite_duro_s = timeout_s + 5
         metodo = metodo or os.getenv("NOVA_SO_METODO", "function_calling")
         razonamiento = razonamiento if razonamiento is not None else os.getenv("NOVA_RAZONAMIENTO", "")
 
@@ -191,7 +197,7 @@ class ExtractorLLM:
             for intento in range(intentos):
                 uso.llamadas += 1
                 try:
-                    r = cadena.invoke(entrada)
+                    r = self._invocar(cadena, entrada)
                 except Exception as e:  # red, timeout, proveedor, límite de ritmo
                     errores.append(f"{modelo}: {type(e).__name__}: {str(e)[:200]}")
                     if _es_limite(e):
@@ -208,6 +214,21 @@ class ExtractorLLM:
                     return parsed, uso
                 errores.append(f"{modelo}: salida inválida: {str(r.get('parsing_error'))[:200]}")
         raise ErrorExtraccion("el modelo no produjo una extracción válida: " + " | ".join(errores))
+
+
+    def _invocar(self, cadena, entrada):
+        """invoke con límite de tiempo duro. Copia el contexto para que las trazas de MLflow
+        sigan anidadas bajo el span actual. Si se vence, el hilo queda terminando en segundo
+        plano y la solicitud sigue con el reintento o el respaldo."""
+        ctx = contextvars.copy_context()
+        futuro = _HILOS_LLM.submit(ctx.run, cadena.invoke, entrada)
+        try:
+            return futuro.result(timeout=self.limite_duro_s)
+        except TiempoAgotado:
+            raise TimeoutError(f"sin respuesta del modelo en {self.limite_duro_s:.0f} s") from None
+
+
+_HILOS_LLM = ThreadPoolExecutor(max_workers=64, thread_name_prefix="llm")
 
 
 def _es_limite(e: Exception) -> bool:
