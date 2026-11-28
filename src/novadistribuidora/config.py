@@ -18,6 +18,7 @@ def _float(nombre: str, defecto: float) -> float:
 class Config:
     openrouter_api_key: str
     modelo: str
+    modelo_respaldo: str | None
     llm_timeout_s: float
     llm_reintentos: int
     insumos_dir: Path
@@ -30,6 +31,7 @@ class Config:
         return Config(
             openrouter_api_key=os.getenv("OPENROUTER_API_KEY", ""),
             modelo=os.getenv("NOVA_MODELO", "openai/gpt-6-luna"),
+            modelo_respaldo=os.getenv("NOVA_MODELO_RESPALDO", "anthropic/claude-haiku-5.5") or None,
             llm_timeout_s=_float("NOVA_LLM_TIMEOUT_S", 30.0),
             llm_reintentos=int(os.getenv("NOVA_LLM_REINTENTOS", "1")),
             insumos_dir=Path(os.getenv("NOVA_INSUMOS_DIR", "insumos")),

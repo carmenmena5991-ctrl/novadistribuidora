@@ -84,7 +84,51 @@ con ejemplos de ambigüedad, unidades y correcciones. La comparación v1/v2 est�
 
 ## 7. Elección del modelo
 
-*Se completa con los resultados de `evidencia/comparacion.md`.*
+Evaluación de 110 casos (84 publicados + 26 propios) por alternativa, mismo código y mismas
+calificaciones (`evidencia/comparacion.md`; cada fila es un run del experimento
+`novadistribuidora-evaluacion` en MLflow):
+
+| Alternativa | Casos correctos | Publicados | Propios | Lat. p50 | Lat. p95 | USD / 1000 pedidos |
+|---|---|---|---|---|---|---|
+| **openai/gpt-6-luna · prompt v2** | **100 %** | 100 % | 100 % | **1.48 s** | 1.94 s | **0.11** |
+| anthropic/claude-haiku-5.5 · prompt v2 | 99.1 % | 98.8 % | 100 % | 1.51 s | 2.02 s | 0.63 |
+| deepseek/deepseek-v4.1-flash · prompt v2 | 99.1 % | 100 % | 96.2 % | 1.79 s | 3.45 s | 0.38 |
+| openai/gpt-6-luna · prompt v1 | 89.1 % | 88.1 % | 92.3 % | 1.41 s | 1.85 s | 0.09 |
+
+Se descartó antes `google/gemini-3.8-flash`: en la prueba inicial fue ~3 veces más lento
+(4.8 s) y ~10 veces más caro por pedido, con la misma extracción.
+
+**Decisión: `openai/gpt-6-luna` con prompt v2** (`NOVA_MODELO`). Es el único sin errores, el
+más barato de los v2 y el de menor latencia. Haiku consume casi el doble de tokens de
+entrada (su tokenizador cuenta más el mismo prompt) y cuesta ~6 veces más; DeepSeek genera
+más tokens de salida y tiene la peor cola de latencia (p95 3.45 s).
+
+Errores observados:
+- Haiku, D034: leyó "6 papitas doradas 40 g" como 6 bolsitas sueltas (la presentación "40 g"
+  la llevó a pensar en unidades), y como 6 no es múltiplo del display de 12 lo mandó a
+  revisión por `cantidad_no_convertible`. La política dice que sin unidad explícita es la
+  unidad de venta.
+- DeepSeek, P003: no fue error de interpretación, sino falta de saldo de la cuenta de prueba
+  de OpenRouter durante la corrida (se cuenta como fallo igual).
+- Prompt v1 (sin alias, reglas ni ejemplos): 12 fallos, sobre todo pendientes de más o de
+  menos en "lo de siempre", varios mensajes y unidades ("una docena", correcciones). **El
+  prompt v2 aporta 11 puntos** por ~1 600 tokens más de entrada (USD 0.014 por 1000 pedidos).
+
+**Respaldo: `anthropic/claude-haiku-5.5`** (`NOVA_MODELO_RESPALDO`). Si el principal falla
+tras sus reintentos, devuelve una salida inválida o choca con un límite de ritmo o saldo, el
+pedido se interpreta con el respaldo: segundo mejor en calidad y de otro proveedor, así que
+no comparte caídas ni límites. Las cuentas nuevas de OpenRouter admiten 20 solicitudes por
+minuto **por modelo**; con el respaldo la API sostiene el doble antes de responder 503.
+
+Hallazgos durante la evaluación que cambiaron el código:
+- `langchain-openrouter` 0.3 pasa `request_timeout` al SDK como milisegundos y, con
+  `max_retries=0`, el SDK aplica su política por defecto (hasta 1 h de reintentos). Se usa
+  `request_timeout` en ms y `max_retries=1`, con reintentos propios acotados.
+- Un modelo devolvió `unidad: "quintal"` en vez de la categoría: ahora se normaliza antes de
+  validar (no se descarta la extracción completa por eso).
+- Un reclamo ("me llegaron 2 fardos rotos, cámbienmelos") a veces se leía como pedido: se
+  aclaró en el prompt. Si aun así el modelo se contradice, el código lo trata como pedido y
+  queda en revisión humana, que es la falla más segura.
 
 ## 8. Observabilidad y tolerancia a fallas de MLflow
 

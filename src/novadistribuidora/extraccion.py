@@ -97,8 +97,10 @@ REGLAS
 5. lo_de_siempre = true si pide repetir su pedido habitual ("lo de siempre", "lo mismo de la
    otra vez", "lo de cada semana", "lo mismo del último pedido", "mi pedido de siempre").
    No agregues menciones por eso: el sistema busca ese pedido en el historial.
-6. contiene_pedido = false si no pide productos: saludos, agradecimientos, preguntas sobre
-   horarios, precios o saldo, reclamos. En ese caso menciones = [].
+6. contiene_pedido = false si no pide productos nuevos: saludos, agradecimientos, preguntas
+   sobre horarios, precios o saldo (aunque nombren productos: "¿a cómo está la kola 600?"),
+   reclamos, cambios o devoluciones de algo ya entregado ("me llegaron 2 fardos rotos,
+   cámbienmelos"). En ese caso menciones = [].
 7. texto: el fragmento del mensaje con la cantidad; producto_mencionado: solo el nombre del
    producto como lo escribió el cliente ("naranjitas", "una caja de aceite" -> "aceite")."""
 
@@ -135,8 +137,8 @@ class ExtractorLLM:
     """Cadena LangChain: prompt | ChatOpenRouter.with_structured_output(ExtraccionPedido)."""
 
     def __init__(self, datos: Datos, modelo: str, api_key: str, *, prompt_version: str = "v2",
-                 timeout_s: float = 45.0, reintentos: int = 2, metodo: str | None = None,
-                 razonamiento: str | None = None) -> None:
+                 timeout_s: float = 30.0, reintentos: int = 1, metodo: str | None = None,
+                 razonamiento: str | None = None, modelo_respaldo: str | None = None) -> None:
         from langchain_openrouter import ChatOpenRouter  # import diferido: las pruebas no lo necesitan
 
         if not api_key:
@@ -151,43 +153,66 @@ class ExtractorLLM:
         if razonamiento:
             kwargs["reasoning"] = ({"enabled": False} if razonamiento == "none"
                                    else {"effort": razonamiento})
-        llm = ChatOpenRouter(
-            model=modelo,
-            openrouter_api_key=api_key,
-            temperature=0,
-            max_tokens=4000,
-            # langchain-openrouter 0.3 pasa request_timeout al SDK como `timeout_ms`: va en
-            # milisegundos. Con max_retries=0 el SDK usa su política por defecto (hasta 1 h de
-            # reintentos), así que se deja en 1 (tope de 150 s) y los reintentos propios abajo.
-            request_timeout=int(timeout_s * 1000),
-            max_retries=1,
-            app_title="NovaDistribuidora pedidos",
-            **kwargs,
-        )
-        estructurado = llm.with_structured_output(ExtraccionPedido, method=metodo, include_raw=True)
-        self._cadena = construir_prompt(prompt_version) | estructurado
+        self.modelo_respaldo = modelo_respaldo or None
+        prompt_t = construir_prompt(prompt_version)
+        modelos = [modelo]
+        if self.modelo_respaldo and self.modelo_respaldo != modelo:
+            modelos.append(self.modelo_respaldo)
+        self._cadenas = []
+        for m in modelos:
+            llm = ChatOpenRouter(
+                model=m,
+                openrouter_api_key=api_key,
+                temperature=0,
+                max_tokens=1500,  # la extracción usa ~100-350 tokens; acota costo y saldo reservado
+                # langchain-openrouter 0.3 pasa request_timeout al SDK como `timeout_ms`: va en
+                # milisegundos. Con max_retries=0 el SDK usa su política por defecto (hasta 1 h
+                # de reintentos), así que se deja en 1 (tope de 150 s) y los reintentos aquí.
+                request_timeout=int(timeout_s * 1000),
+                max_retries=1,
+                app_title="NovaDistribuidora pedidos",
+                **kwargs,
+            )
+            estructurado = llm.with_structured_output(ExtraccionPedido, method=metodo, include_raw=True)
+            self._cadenas.append((m, prompt_t | estructurado))
         self._variables = {
             "seguridad": _SEGURIDAD,
             "catalogo": tabla_catalogo(datos, con_alias=(prompt_version != "v1")),
         }
 
     def extraer(self, mensajes: list[str]) -> tuple[ExtraccionPedido, Uso]:
+        """Modelo principal con reintentos; si falla (caída, límite de ritmo, salida inválida),
+        un intento con el modelo de respaldo, que tiene su propio límite y proveedor."""
         uso = Uso(modelo=self.modelo)
-        ultimo_error: Exception | None = None
-        for intento in range(self.reintentos + 1):
-            uso.llamadas += 1
-            try:
-                r = self._cadena.invoke({**self._variables, "mensajes": formatear_mensajes(mensajes)})
-            except Exception as e:  # red, timeout, proveedor
-                ultimo_error = e
-                time.sleep(min(2 ** intento, 4) * 0.5)
-                continue
-            _acumular_uso(uso, r.get("raw"))
-            parsed = r.get("parsed")
-            if isinstance(parsed, ExtraccionPedido):
-                return parsed, uso
-            ultimo_error = r.get("parsing_error") or ErrorExtraccion("salida estructurada vacía")
-        raise ErrorExtraccion(f"el modelo no produjo una extracción válida: {ultimo_error}")
+        entrada = {**self._variables, "mensajes": formatear_mensajes(mensajes)}
+        errores: list[str] = []
+        for i, (modelo, cadena) in enumerate(self._cadenas):
+            intentos = self.reintentos + 1 if i == 0 else 1
+            for intento in range(intentos):
+                uso.llamadas += 1
+                try:
+                    r = cadena.invoke(entrada)
+                except Exception as e:  # red, timeout, proveedor, límite de ritmo
+                    errores.append(f"{modelo}: {type(e).__name__}: {str(e)[:200]}")
+                    if _es_limite(e):
+                        break  # reintentar el mismo modelo no sirve: pasar al respaldo
+                    if intento + 1 < intentos:
+                        time.sleep(0.5 * (intento + 1))
+                    continue
+                _acumular_uso(uso, r.get("raw"))
+                parsed = r.get("parsed")
+                if isinstance(parsed, ExtraccionPedido):
+                    uso.modelo = modelo
+                    if i > 0:
+                        uso.extra["respaldo"] = True
+                    return parsed, uso
+                errores.append(f"{modelo}: salida inválida: {str(r.get('parsing_error'))[:200]}")
+        raise ErrorExtraccion("el modelo no produjo una extracción válida: " + " | ".join(errores))
+
+
+def _es_limite(e: Exception) -> bool:
+    t = str(e).lower()
+    return "rate limit" in t or "429" in t or "credits" in t or "402" in t
 
 
 def _acumular_uso(uso: Uso, raw) -> None:

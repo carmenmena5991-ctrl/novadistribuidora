@@ -74,16 +74,35 @@ def percentil(xs: list[float], p: float) -> float:
     return xs[f] + (xs[c] - xs[f]) * (k - f)
 
 
+class Ritmo:
+    """Limita las solicitudes por minuto (las cuentas nuevas de OpenRouter admiten 20/min por modelo)."""
+
+    def __init__(self, rpm: float) -> None:
+        self.intervalo = 60.0 / rpm if rpm > 0 else 0.0
+        self.siguiente = 0.0
+        self.lock = threading.Lock()
+
+    def esperar(self) -> None:
+        with self.lock:
+            ahora = time.monotonic()
+            turno = max(ahora, self.siguiente)
+            self.siguiente = turno + self.intervalo
+        time.sleep(max(0.0, turno - ahora))
+
+
 def evaluar_alternativa(modelo: str, prompt: str, casos: list[dict], datos: Datos,
-                        precios: dict, workers: int) -> dict:
+                        precios: dict, workers: int, rpm: float = 18) -> dict:
     extractor = ExtractorLLM(datos, modelo, os.environ["OPENROUTER_API_KEY"], prompt_version=prompt,
-                             timeout_s=float(os.getenv("NOVA_LLM_TIMEOUT_S", "60")), reintentos=2)
+                             timeout_s=float(os.getenv("NOVA_LLM_TIMEOUT_S", "60")), reintentos=2,
+                             modelo_respaldo=None)  # se evalúa cada modelo por sí solo
     servicio = ServicioPedidos(datos, extractor, trazado_activo=lambda: True)
     registro: dict[str, dict] = {}
     lock = threading.Lock()
+    ritmo = Ritmo(rpm)
 
     def predict_fn(caso_id: str, cliente_id: str, fecha_hora: str, mensajes: list[str]) -> dict:
         sol = SolicitudInterpretar(cliente_id=cliente_id, fecha_hora=fecha_hora, mensajes=mensajes)
+        ritmo.esperar()  # la espera por el límite de ritmo no cuenta en la latencia
         t0 = time.perf_counter()
         try:
             resp, uso, _ = servicio.interpretar(sol)
@@ -111,13 +130,13 @@ def evaluar_alternativa(modelo: str, prompt: str, casos: list[dict], datos: Dato
     def _hacer_scorer(nombre: str):
         @scorer(name=nombre)
         def _s(outputs, expectations) -> bool:
-            return calificar(outputs or {}, expectations)[nombre]
+            return calificar(outputs or {}, expectations["respuesta_esperada"])[nombre]
         return _s
 
     scorers = [_hacer_scorer(n) for n in NOMBRES]
     data = [{
         "inputs": {"caso_id": c["id"], **c["entrada"]},
-        "expectations": c["esperado"],
+        "expectations": {"respuesta_esperada": c["esperado"]},  # MLflow no admite valores null sueltos
         "tags": {"tipo": c.get("tipo", ""), "origen": c["origen"]},
     } for c in casos]
 
@@ -150,6 +169,7 @@ def evaluar_alternativa(modelo: str, prompt: str, casos: list[dict], datos: Dato
             "acc_caso_publicados": _acc(filas, "publicado"),
             "acc_caso_propios": _acc(filas, "propio"),
             "errores": sum(1 for f in filas if f["error"]),
+            "rpm_limite": rpm,
             "latencia_p50_s": round(percentil(lat, 0.5), 3),
             "latencia_p95_s": round(percentil(lat, 0.95), 3),
             "latencia_media_s": round(statistics.mean(lat), 3) if lat else None,
@@ -176,7 +196,8 @@ def main() -> None:
     ap.add_argument("--insumos", default=os.getenv("NOVA_INSUMOS_DIR", str(RAIZ / "insumos")))
     ap.add_argument("--solo", choices=["publicados", "propios"], default=None)
     ap.add_argument("--limite", type=int, default=None)
-    ap.add_argument("--workers", type=int, default=8)
+    ap.add_argument("--workers", type=int, default=4)
+    ap.add_argument("--rpm", type=float, default=18, help="solicitudes por minuto al modelo (0 = sin límite)")
     ap.add_argument("--salida", default=str(RAIZ / "evidencia"))
     args = ap.parse_args()
 
@@ -199,7 +220,7 @@ def main() -> None:
         if prompt not in PROMPTS:  # sin sufijo de prompt (los ids pueden tener ":", p. ej. ":free")
             modelo, prompt = alt, "v2"
         print(f"\n=== {modelo} (prompt {prompt}) · {len(casos)} casos", flush=True)
-        r = evaluar_alternativa(modelo, prompt, casos, datos, precios, args.workers)
+        r = evaluar_alternativa(modelo, prompt, casos, datos, precios, args.workers, args.rpm)
         resumenes.append(r["resumen"])
         slug = f"{modelo.replace('/', '_')}_{prompt}"
         with open(salida / f"detalle_{slug}.jsonl", "w", encoding="utf-8") as fh:
@@ -233,12 +254,17 @@ def _escribir_comparacion(salida: Path, resumenes: list[dict]) -> None:
         celdas = []
         for k, _ in cols:
             v = r.get(k)
-            celdas.append(f"{v:.1%}" if k.startswith("acc_") and v is not None else ("—" if v is None else str(v)))
+            celdas.append(f"{v:.1%}" if k.startswith("acc_") and v is not None
+                          else ("—" if v is None else str(v).replace("|", "·")))
         lineas.append("| " + " | ".join(celdas) + " |")
     (salida / "comparacion.md").write_text(
         "# Comparación de alternativas\n\nGenerado por `evaluacion/evaluar.py`. "
         "Cada fila es un run del experimento `novadistribuidora-evaluacion` en MLflow.\n\n"
         + "\n".join(lineas) + "\n", encoding="utf-8")
+
+
+def regenerar_tabla(salida: Path) -> None:
+    _escribir_comparacion(salida, [])
 
 
 if __name__ == "__main__":

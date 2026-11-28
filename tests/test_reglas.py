@@ -175,3 +175,14 @@ def test_correccion_ambigua_se_resuelve_con_lo_ya_pedido(datos):
 def test_pendientes_duplicados_se_registran_una_vez(datos):
     r = pedido(datos, extr(m(["A06", "A07"], 1, nombre="aceite"), m(["A06", "A07"], 2, nombre="aceite")))
     assert len(r.pendientes) == 1
+
+
+@pytest.mark.parametrize("dicho, esperado", [
+    ("quintal", "unidad_venta"), ("farditos", "unidad_venta"), ("cajas", "unidad_venta"),
+    ("latas", "unidad_suelta"), ("botellas", "unidad_suelta"), ("docenas", "docena"),
+    ("unidad_suelta", "unidad_suelta"), ("algo raro", "no_indicada"), (None, "no_indicada"),
+])
+def test_unidad_del_modelo_se_normaliza(dicho, esperado):
+    from novadistribuidora.esquemas import Mencion
+    m = Mencion(texto="x", producto_mencionado="x", accion="agregar", skus=["B01"], cantidad=1, unidad=dicho)
+    assert m.unidad == esperado

@@ -55,7 +55,8 @@ def _armar(estado: Estado, cfg: Config) -> None:
     try:
         extractor = ExtractorLLM(datos, cfg.modelo, cfg.openrouter_api_key,
                                  prompt_version=cfg.prompt_version, timeout_s=cfg.llm_timeout_s,
-                                 reintentos=cfg.llm_reintentos)
+                                 reintentos=cfg.llm_reintentos,
+                                 modelo_respaldo=cfg.modelo_respaldo)
     except Exception as e:  # noqa: BLE001
         estado.error_arranque = f"no se pudo crear el modelo: {e}"
         log.error(estado.error_arranque)

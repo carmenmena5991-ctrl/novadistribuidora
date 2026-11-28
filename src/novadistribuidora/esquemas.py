@@ -108,6 +108,23 @@ class Mencion(BaseModel):
         description="unidad_venta: fardo/caja/display/quintal o sus diminutivos. unidad_suelta: botellas, latas, bolsas, bolsitas, sobres, paquetes, unidades. docena: 'docena(s)'. no_indicada: solo el número o nada."
     )
 
+    @field_validator("unidad", mode="before")
+    @classmethod
+    def _normalizar_unidad(cls, v):
+        """Tolera que el modelo escriba la unidad concreta ('quintal', 'latas') en vez de la categoría."""
+        if not isinstance(v, str):
+            return "no_indicada"
+        x = v.strip().lower().replace(" ", "_")
+        if x in ("unidad_venta", "unidad_suelta", "docena", "no_indicada"):
+            return x
+        if x.startswith(("docena",)):
+            return "docena"
+        if x.startswith(("fard", "caj", "display", "quintal", "paca", "empaque")):
+            return "unidad_venta"
+        if x.startswith(("botell", "lata", "bols", "sobre", "paquet", "unidad", "rollo", "suelt", "pieza")):
+            return "unidad_suelta"
+        return "no_indicada"
+
 
 class ExtraccionPedido(BaseModel):
     """Lo que el modelo extrae de los mensajes. No incluye precios ni cálculos."""
