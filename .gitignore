@@ -1,0 +1,15 @@
+# Datos publicados y credenciales: nunca en el repositorio
+insumos/
+.env
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+*.egg-info/
+
+# MLflow local
+mlruns/
+mlartifacts/
+mlflow.db

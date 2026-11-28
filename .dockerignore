@@ -1,0 +1,10 @@
+.git/
+.env
+insumos/
+evidencia/
+.venv/
+**/__pycache__/
+.pytest_cache/
+mlruns/
+mlartifacts/
+mlflow.db
