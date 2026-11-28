@@ -1,9 +1,9 @@
 """Trazas en MLflow que nunca bloquean ni tumban el servicio.
 
 - Las llamadas HTTP de MLflow se configuran sin reintentos y con timeout corto.
-- Las trazas se exportan de forma asíncrona.
-- Un hilo vigila el servidor: si MLflow cae, se desactiva el trazado; al volver, se reactiva
-  (y se configura el experimento si al arrancar no estaba disponible).
+- Las trazas se exportan de forma asíncrona (cola acotada, reintento de exportación corto).
+- Un hilo vigila el servidor: configura el experimento cuando MLflow responde por primera vez
+  (aunque al arrancar no estuviera) y registra caídas y recuperaciones.
 """
 
 from __future__ import annotations
@@ -21,6 +21,8 @@ log = logging.getLogger(__name__)
 os.environ.setdefault("MLFLOW_HTTP_REQUEST_MAX_RETRIES", "0")
 os.environ.setdefault("MLFLOW_HTTP_REQUEST_TIMEOUT", "3")
 os.environ.setdefault("MLFLOW_ENABLE_ASYNC_TRACE_LOGGING", "true")
+os.environ.setdefault("MLFLOW_ASYNC_TRACE_LOGGING_RETRY_TIMEOUT", "10")
+os.environ.setdefault("MLFLOW_ASYNC_TRACE_LOGGING_MAX_QUEUE_SIZE", "500")
 
 
 class Observabilidad:
@@ -30,6 +32,7 @@ class Observabilidad:
         self.intervalo_s = intervalo_s
         self._configurado = False
         self._activo = False
+        self._ultimo_estado = False
         self._ultimo_ping: tuple[float, bool, str | None] = (0.0, False, "sin verificar")
         self._lock = threading.Lock()
         self._detener = threading.Event()
@@ -71,30 +74,30 @@ class Observabilidad:
                 log.exception("error verificando MLflow")
 
     def verificar(self) -> None:
+        """Configura MLflow la primera vez que responde. Después no se toca: si MLflow cae, la
+        exportación asíncrona falla en segundo plano sin afectar las solicitudes, y se reanuda
+        sola cuando vuelve. (Alternar mlflow.tracing.disable()/enable() dejaba de exportar.)"""
         ok, motivo = self.ping(max_edad_s=0)
+        if self._configurado:
+            if ok != self._ultimo_estado:
+                (log.info if ok else log.warning)("MLflow %s", "disponible" if ok else f"no disponible: {motivo}")
+                self._ultimo_estado = ok
+            return
+        if not ok:
+            return
         with self._lock:
+            if self._configurado:
+                return
             import mlflow
 
-            if ok and not self._configurado:
-                try:
-                    mlflow.set_tracking_uri(self.tracking_uri)
-                    mlflow.set_experiment(self.experimento)
-                    mlflow.langchain.autolog()
-                    self._configurado = True
-                    log.info("MLflow configurado en %s", self.tracking_uri)
-                except Exception as e:  # noqa: BLE001
-                    log.warning("no se pudo configurar MLflow: %s", e)
-                    ok = False
-            if ok and self._configurado and not self._activo:
-                mlflow.tracing.enable()
-                self._activo = True
-                log.info("trazado MLflow activado")
-            elif not ok and self._activo:
-                mlflow.tracing.disable()
-                self._activo = False
-                log.warning("trazado MLflow desactivado: %s", motivo)
-            elif not ok and not self._configurado:
-                mlflow.tracing.disable()
+            try:
+                mlflow.set_tracking_uri(self.tracking_uri)
+                mlflow.set_experiment(self.experimento)
+                mlflow.langchain.autolog()
+                self._configurado = self._activo = self._ultimo_estado = True
+                log.info("MLflow configurado en %s; trazado activo", self.tracking_uri)
+            except Exception as e:  # noqa: BLE001
+                log.warning("no se pudo configurar MLflow: %s", e)
 
 
 @contextmanager
