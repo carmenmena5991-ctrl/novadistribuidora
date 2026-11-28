@@ -30,8 +30,8 @@ class Config:
         return Config(
             openrouter_api_key=os.getenv("OPENROUTER_API_KEY", ""),
             modelo=os.getenv("NOVA_MODELO", "openai/gpt-6-luna"),
-            llm_timeout_s=_float("NOVA_LLM_TIMEOUT_S", 45.0),
-            llm_reintentos=int(os.getenv("NOVA_LLM_REINTENTOS", "2")),
+            llm_timeout_s=_float("NOVA_LLM_TIMEOUT_S", 30.0),
+            llm_reintentos=int(os.getenv("NOVA_LLM_REINTENTOS", "1")),
             insumos_dir=Path(os.getenv("NOVA_INSUMOS_DIR", "insumos")),
             mlflow_tracking_uri=os.getenv("MLFLOW_TRACKING_URI") or None,
             mlflow_experimento=os.getenv("NOVA_MLFLOW_EXPERIMENTO", "novadistribuidora-pedidos"),

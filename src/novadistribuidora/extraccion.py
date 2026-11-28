@@ -156,7 +156,10 @@ class ExtractorLLM:
             openrouter_api_key=api_key,
             temperature=0,
             max_tokens=4000,
-            request_timeout=timeout_s,
+            # langchain-openrouter 0.3 pasa request_timeout al SDK como `timeout_ms`: va en
+            # milisegundos. Con max_retries=0 el SDK usa su política por defecto (hasta 1 h de
+            # reintentos), así que se deja en 1 (tope de 150 s) y los reintentos propios abajo.
+            request_timeout=int(timeout_s * 1000),
             max_retries=1,
             app_title="NovaDistribuidora pedidos",
             **kwargs,
