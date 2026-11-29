@@ -9,7 +9,7 @@ pedido() { curl -s -o /dev/null -w "  pedido: HTTP %{http_code} en %{time_total}
 salud()  { echo "  health: $(curl -s "$API/health")"; }
 
 echo "1) MLflow arriba"; salud; pedido
-echo "2) Detengo MLflow"; docker compose stop mlflow >/dev/null 2>&1; salud; pedido; pedido
+echo "2) Detengo MLflow"; docker compose stop mlflow >/dev/null 2>&1; sleep 3; salud; pedido; pedido
 echo "3) Levanto MLflow"; docker compose start mlflow >/dev/null 2>&1
 for _ in $(seq 1 40); do curl -s "$API/health" | grep -q '"estado":"ok"' && break; sleep 2; done
 salud; pedido
